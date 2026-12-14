@@ -50,7 +50,7 @@ Nothing to install: it all runs in the browser, on desktop, tablet and phone.
 - **Set up** each axle: camber, toe, caster, KPI, scrub radius, mechanical trail, ball joint heights, ride height, track width.
 - **Switch** each axle between **pushrod** and **pullrod**.
 - **Drag any pickup point** in 3D with a gizmo, or type its coordinates. The right side mirrors the left.
-- **Analyse** roll centres, camber gain, bump steer, motion ratio, anti-dive / anti-squat and Ackermann, with live curves.
+- **Analyse** roll centres (robust to parallel wishbones, with a warning when the swing arm becomes ill-conditioned), roll centre migration, front-view swing arm, camber gain, bump steer, motion ratio, anti-dive / anti-squat and Ackermann, with live curves.
 - **Share** a setup as a link, or export / import it as JSON.
 
 </td>

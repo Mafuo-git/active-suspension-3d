@@ -512,22 +512,79 @@ export function solveCar(car, pose, prev = {}) {
 // ---------------------------------------------------------------------------
 // Geometry analysis
 // ---------------------------------------------------------------------------
-// Front-view instant centre of one corner (chassis frame, plane x = wheel centre)
-export function frontViewIC(c, s) {
+// Front-view geometry in homogeneous coordinates (y, z, w): a point with w = 0 lies at
+// infinity, so parallel wishbones give an instant centre "at infinity" instead of a
+// division by ~0. The roll centre construction then stays well defined: the contact
+// patch line simply runs parallel to the arms.
+const hLine = (a, b) => { const l = [a[1] - b[1], b[0] - a[0], a[0] * b[1] - a[1] * b[0]]; const n = Math.hypot(l[0], l[1]) || 1; return l.map((v) => v / n); };
+const hCross = (l, m) => [l[1] * m[2] - l[2] * m[1], l[2] * m[0] - l[0] * m[2], l[0] * m[1] - l[1] * m[0]];
+const hUnit = (p) => { const n = Math.hypot(p[0], p[1], p[2]) || 1; return p.map((v) => v / n); };
+const FAR = 1e7; // mm, stand-in for a point at infinity when a finite point is needed (drawing)
+
+// Below this angle between the wishbones (front view) the swing arm length and the
+// instant centre position jump with any small pickup move: they are flagged as unreliable.
+export const NEAR_PARALLEL_DEG = 1.5;
+
+// Front view of one corner (chassis frame, plane x = wheel centre): instant centre,
+// angle between the wishbones and front-view swing arm length (IC to contact patch)
+export function frontViewGeometry(c, s) {
   const P = c.P, x = s.wc.x;
   const at = (a, b) => { const t = (x - a.x) / (b.x - a.x || 1e-9); return [a.y + (b.y - a.y) * t, a.z + (b.z - a.z) * t]; };
-  const l1 = at(P.lcaFront, P.lcaRear), u1 = at(P.ucaFront, P.ucaRear);
-  const ic = intersect2(l1, [s.lbj.y, s.lbj.z], u1, [s.ubj.y, s.ubj.z]);
-  return ic ? vec(x, ic[0], ic[1]) : null;
+  const lo = hLine(at(P.lcaFront, P.lcaRear), [s.lbj.y, s.lbj.z]);
+  const up = hLine(at(P.ucaFront, P.ucaRear), [s.ubj.y, s.ubj.z]);
+  const icH = hUnit(hCross(lo, up));
+  // angle between the arm directions, folded into [-90, 90] degrees
+  let armAngle = (Math.atan2(up[1], up[0]) - Math.atan2(lo[1], lo[0])) / DEG;
+  armAngle = ((armAngle + 90) % 180 + 180) % 180 - 90;
+  const cp = s.cp;
+  let ic, fvsa;
+  if (Math.abs(icH[2]) > 1e-12 && Math.hypot(icH[0] / icH[2] - cp.y, icH[1] / icH[2] - cp.z) < FAR) {
+    ic = vec(x, icH[0] / icH[2], icH[1] / icH[2]);
+    fvsa = Math.hypot(ic.y - cp.y, ic.z - cp.z);
+  } else {
+    // at infinity: a far point along the arms, on the inboard side of the wheel
+    const d = [icH[0], icH[1]], sgn = Math.sign(d[0] * -Math.sign(cp.y || 1)) || 1;
+    ic = vec(x, cp.y + sgn * d[0] / Math.hypot(d[0], d[1]) * FAR, cp.z + sgn * d[1] / Math.hypot(d[0], d[1]) * FAR);
+    fvsa = Infinity;
+  }
+  return { icH, ic, armAngle, fvsa, nearParallel: Math.abs(armAngle) < NEAR_PARALLEL_DEG };
+}
+
+// Front-view instant centre of one corner (a far point if the arms are parallel)
+export function frontViewIC(c, s) {
+  return frontViewGeometry(c, s).ic;
 }
 
 // Roll centre: where the lines contact patch -> instant centre of both sides cross
 export function rollCentre(cl, cr, sl, sr) {
   if (!sl || !sr) return null;
-  const icl = frontViewIC(cl, sl), icr = frontViewIC(cr, sr);
-  if (!icl || !icr) return null;
-  const p = intersect2([sl.cp.y, sl.cp.z], [icl.y, icl.z], [sr.cp.y, sr.cp.z], [icr.y, icr.z]);
-  return p ? { point: vec((sl.wc.x + sr.wc.x) / 2, p[0], p[1]), icl, icr } : null;
+  const gl = frontViewGeometry(cl, sl), gr = frontViewGeometry(cr, sr);
+  const ll = hLine2(sl.cp, gl.icH), lr = hLine2(sr.cp, gr.icH);
+  const p = hUnit(hCross(ll, lr));
+  if (Math.abs(p[2]) < 1e-12) return null; // both lines parallel: roll centre at infinity
+  const y = p[0] / p[2], z = p[1] / p[2];
+  if (!Number.isFinite(y) || !Number.isFinite(z) || Math.abs(y) > FAR || Math.abs(z) > FAR) return null;
+  return { point: vec((sl.wc.x + sr.wc.x) / 2, y, z), icl: gl.ic, icr: gr.ic, left: gl, right: gr };
+}
+// line through a finite point (y, z) and a homogeneous point
+const hLine2 = (cp, h) => { const l = hCross([cp.y, cp.z, 1], h); const n = Math.hypot(l[0], l[1]) || 1; return l.map((v) => v / n); };
+
+// Front-view checks of one axle (static, chassis level): arm angle, swing arm length,
+// roll centre and how far it moves sideways for 1 degree of roll
+export function frontViewCheck(car, axle) {
+  const [kl, kr] = axle === 'front' ? ['fl', 'fr'] : ['rl', 'rr'];
+  const key = axle === 'front' ? 'rcFront' : 'rcRear';
+  const st = solveCar(car, {});
+  if (!st[kl]) return null;
+  const g = frontViewGeometry(car[kl], st[kl]);
+  const r1 = solveCar(car, { roll: 1 })[key];
+  return {
+    armAngle: g.armAngle,
+    fvsa: g.fvsa,
+    nearParallel: g.nearParallel,
+    rcHeight: st[key]?.point.z,
+    rcShiftPerDeg: st[key] && r1 ? r1.point.y - st[key].point.y : NaN,
+  };
 }
 
 // Side-view instant centre (x, z) of one corner from the wishbone pivot axes

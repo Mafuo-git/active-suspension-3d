@@ -1041,6 +1041,8 @@ $('fileImport').addEventListener('change', async (e) => {
 // Analysis tab
 const METRICS = [
   { key: 'rc', label: 'Roll centre height', unit: 'mm', help: 'Height of the roll centre above the road (static). The body rolls about the line joining the front and rear roll centres.' },
+  { key: 'rcShift', label: 'Roll centre shift (1° roll)', unit: 'mm', help: 'How far the roll centre moves sideways when the body rolls by 1°. It grows quickly when the wishbones are close to parallel in front view.' },
+  { key: 'fvsa', label: 'Swing arm (front view)', unit: 'mm', d: 0, help: 'Distance from the contact patch to the instant centre in front view. Near-parallel wishbones make it very long and very sensitive to small pickup moves: read it as "very long", not as an exact value.' },
   { key: 'camberGain', label: 'Camber gain', unit: '°/10 mm', d: 2, help: 'Camber change for 10 mm of bump. Negative = the wheel leans in more as it compresses.' },
   { key: 'bumpSteer', label: 'Bump steer', unit: '°/10 mm', d: 2, help: 'Toe change for 10 mm of bump. Ideally close to zero: set by the height and length of the tie rod / toe link.' },
   { key: 'mr', label: 'Motion ratio', unit: '', d: 3, help: 'Damper travel divided by wheel travel. The wheel rate is the spring rate multiplied by the square of this ratio.' },
@@ -1062,15 +1064,42 @@ function refreshAnalysis() {
   const st = S.solveCar(car, {});
   const anti = S.antiFeatures(car);
   const steer = S.steeringCurve(car, 4, 90).at(-1);
+  const fv = { front: S.frontViewCheck(car, 'front'), rear: S.frontViewCheck(car, 'rear') };
   const vals = {
-    front: { rc: st.rcFront?.point.z, camberGain: gainPer10(car.fl, 'camber'), bumpSteer: gainPer10(car.fl, 'toe'), mr: st.fl.motionRatio, caster: st.fl.caster, kpi: st.fl.kpi, scrub: st.fl.scrub, trail: st.fl.trail, anti: anti.antiDive, ack: steer?.ackermann },
-    rear: { rc: st.rcRear?.point.z, camberGain: gainPer10(car.rl, 'camber'), bumpSteer: gainPer10(car.rl, 'toe'), mr: st.rl.motionRatio, caster: st.rl.caster, kpi: st.rl.kpi, scrub: st.rl.scrub, trail: st.rl.trail, anti: anti.antiSquat, ack: NaN },
+    front: { rc: st.rcFront?.point.z, rcShift: fv.front?.rcShiftPerDeg, fvsa: fv.front?.fvsa, camberGain: gainPer10(car.fl, 'camber'), bumpSteer: gainPer10(car.fl, 'toe'), mr: st.fl.motionRatio, caster: st.fl.caster, kpi: st.fl.kpi, scrub: st.fl.scrub, trail: st.fl.trail, anti: anti.antiDive, ack: steer?.ackermann },
+    rear: { rc: st.rcRear?.point.z, rcShift: fv.rear?.rcShiftPerDeg, fvsa: fv.rear?.fvsa, camberGain: gainPer10(car.rl, 'camber'), bumpSteer: gainPer10(car.rl, 'toe'), mr: st.rl.motionRatio, caster: st.rl.caster, kpi: st.rl.kpi, scrub: st.rl.scrub, trail: st.rl.trail, anti: anti.antiSquat, ack: NaN },
   };
+  // a near-parallel swing arm is shown as "very long": its digits would be noise
+  const show = (v, m, axle) => (m.key === 'fvsa' && fv[axle]?.nearParallel ? 'very long' : fmt(v, m.d ?? 1));
   for (const m of METRICS) {
-    $(`mf-${m.key}`).textContent = fmt(vals.front[m.key], m.d ?? 1);
-    $(`mr-${m.key}`).textContent = fmt(vals.rear[m.key], m.d ?? 1);
+    $(`mf-${m.key}`).textContent = show(vals.front[m.key], m, 'front');
+    $(`mr-${m.key}`).textContent = show(vals.rear[m.key], m, 'rear');
+    for (const axle of ['front', 'rear']) {
+      const flag = (m.key === 'fvsa' || m.key === 'rcShift') && fv[axle]?.nearParallel;
+      $(`m${axle[0]}-${m.key}`).classList.toggle('flag', !!flag);
+    }
   }
+  refreshGeometryWarning(fv);
   drawCharts();
+}
+
+// Near-parallel wishbones (front view): the swing arm and the instant centre become
+// ill-conditioned, so a 0.1 mm pickup move can change them by metres. Warn, and say why.
+function refreshGeometryWarning(fv) {
+  const msgs = [];
+  for (const axle of ['front', 'rear']) {
+    const f = fv[axle];
+    if (!f?.nearParallel) continue;
+    msgs.push(`${axle === 'front' ? 'Front' : 'Rear'} wishbones nearly parallel in front view (${Math.abs(f.armAngle).toFixed(2)}° apart, warning below ${S.NEAR_PARALLEL_DEG}°). `
+      + 'The swing arm and the instant centre jump by metres with any small pickup move, so read them as "very long", not as values. '
+      + `The roll centre height stays defined, but it moves ${fmt(Math.abs(f.rcShiftPerDeg), 0)} mm sideways per degree of roll.`);
+  }
+  for (const id of ['geoWarn', 'geoWarnPts']) {
+    const el = $(id);
+    if (!el) continue;
+    el.hidden = !msgs.length;
+    el.textContent = msgs.join(' ');
+  }
 }
 
 function drawChart(canvas, title, unit, prop, digits) {

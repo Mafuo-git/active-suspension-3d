@@ -122,6 +122,7 @@
           <button data-axle="rear">Rear axle</button>
         </div>
         <p class="hint small">Tap a coloured point in 3D or in the list, then drag the arrows. Values in mm for the left side (x forward, y left, z up, origin on the ground at the front axle). The right side is mirrored.</p>
+        <p id="geoWarnPts" class="warn" hidden></p>
         <div id="pointList" class="points"></div>
         <div class="grid3">
           <button id="btnShare" title="Copy a link to this setup">Share link</button>
@@ -138,6 +139,7 @@
           <thead><tr><th></th><th class="cf">Front</th><th class="cr">Rear</th></tr></thead>
           <tbody id="metricTable"></tbody>
         </table>
+        <p id="geoWarn" class="warn" hidden></p>
         <h2>Over wheel travel</h2>
         <div class="chart"><canvas id="chartCamber"></canvas></div>
         <div class="chart"><canvas id="chartToe"></canvas></div>
